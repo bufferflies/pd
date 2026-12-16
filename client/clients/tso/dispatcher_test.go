@@ -44,12 +44,12 @@ func TestMain(m *testing.M) {
 
 type mockTSOServiceProvider struct {
 	option       *opt.Option
-	createStream func(ctx context.Context) *tsoStream
+	createStream func(ctx context.Context, cancel context.CancelFunc) *tsoStream
 	conCtxMgr    *cctx.Manager[*tsoStream]
 	svcDiscovery sd.ServiceDiscovery
 }
 
-func newMockTSOServiceProvider(option *opt.Option, createStream func(ctx context.Context) *tsoStream) *mockTSOServiceProvider {
+func newMockTSOServiceProvider(option *opt.Option, createStream func(ctx context.Context, cancel context.CancelFunc) *tsoStream) *mockTSOServiceProvider {
 	return &mockTSOServiceProvider{
 		option:       option,
 		createStream: createStream,
@@ -79,9 +79,9 @@ func (m *mockTSOServiceProvider) updateConnectionCtxs(ctx context.Context) bool 
 	cctx, cancel := context.WithCancel(ctx)
 	var stream *tsoStream
 	if m.createStream == nil {
-		stream = newTSOStream(cctx, mockStreamURL, newMockTSOStreamImpl(ctx, resultModeGenerated))
+		stream = newTSOStream(cctx, cancel, mockStreamURL, newMockTSOStreamImpl(cctx, resultModeGenerated))
 	} else {
-		stream = m.createStream(ctx)
+		stream = m.createStream(cctx, cancel)
 	}
 	return m.conCtxMgr.Store(cctx, cancel, mockStreamURL, stream)
 }
@@ -109,9 +109,9 @@ func (s *testTSODispatcherSuite) SetupTest() {
 	created := new(atomic.Bool)
 	streamCreated := make(chan struct{})
 	var streamCreatedOnce sync.Once
-	createStream := func(ctx context.Context) *tsoStream {
+	createStream := func(ctx context.Context, cancel context.CancelFunc) *tsoStream {
 		s.streamInner = newMockTSOStreamImpl(ctx, resultModeGenerateOnSignal)
-		s.stream = newTSOStream(ctx, mockStreamURL, s.streamInner)
+		s.stream = newTSOStream(ctx, cancel, mockStreamURL, s.streamInner)
 		created.Store(true)
 		streamCreatedOnce.Do(func() { close(streamCreated) })
 		return s.stream
@@ -193,7 +193,7 @@ func (s *testTSODispatcherSuite) TestEvictStreamWithBatchOnIt() {
 	defer oldCancel()
 	oldInner := newMockTSOStreamImpl(oldCtx, resultModeGenerateOnSignal)
 	defer oldInner.stop()
-	s.re.True(conCtxMgr.Store(oldCtx, oldCancel, mockStreamURL, newTSOStream(oldCtx, mockStreamURL, oldInner), true))
+	s.re.True(conCtxMgr.Store(oldCtx, oldCancel, mockStreamURL, newTSOStream(oldCtx, oldCancel, mockStreamURL, oldInner), true))
 	req := s.sendReq(context.Background())
 	s.reqMustNotReady(req)
 
@@ -204,7 +204,7 @@ func (s *testTSODispatcherSuite) TestEvictStreamWithBatchOnIt() {
 	// Keep the timestamps above those already returned by the stream created in SetupTest.
 	newInner.resGenPhysical += 10000
 	defer newInner.stop()
-	s.re.True(conCtxMgr.CleanAllAndStore(newCtx, newCancel, "new-url", newTSOStream(newCtx, "new-url", newInner)))
+	s.re.True(conCtxMgr.CleanAllAndStore(newCtx, newCancel, "new-url", newTSOStream(newCtx, newCancel, "new-url", newInner)))
 	s.re.Error(oldCtx.Err())
 	_, _, err := req.waitTimeout(time.Second)
 	s.re.True(errs.ErrClientTSOStreamClosed.Equal(err), "%v", err)
